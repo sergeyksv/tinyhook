@@ -24,6 +24,8 @@ const TINY_MESSAGES = Object.freeze({
 
 const roots = [];
 
+const MAX_RECONNECT_DELAY = 5000;
+
 class Hook extends EventEmitter {
 	constructor(options) {
 		if (!options)
@@ -59,7 +61,9 @@ class Hook extends EventEmitter {
 		this._server = null;
 		this._remoteEvents = null;
 		this._gcId = null;
+		this._reconnectId = null;
 		this._connectCount = 0;
+		this._stopped = false;
 		this.children = null;
 		this.childrenSpawn = null;
 		this.on("*::hook::fork", hookFork);
@@ -99,7 +103,15 @@ class Hook extends EventEmitter {
 
 			_bufferConverter.onDone = servefn;
 			socket.on('data', chunk => {
-				_bufferConverter.takeChunk(chunk);
+				try {
+					_bufferConverter.takeChunk(chunk);
+				} catch (err) {
+					// errors of the master's own listeners stay uncaught, as before
+					if (!(err instanceof SyntaxError))
+						throw err;
+					// a packet that does not parse breaks the stream framing, only this client is dropped, not the master
+					socket.destroy();
+				}
 			});
 		};
 
@@ -142,6 +154,7 @@ class Hook extends EventEmitter {
 		options = options || {
 			reconnect: true
 		};
+		this._stopped = false;
 
 		// since we using reconnect, will callback rightaway
 		cb();
@@ -239,22 +252,21 @@ class Hook extends EventEmitter {
 		}
 
 		this._client.on('close', () => {
+			// every connect starts its own gc interval, so it has to end with its connection
+			clearInterval(this._gcId);
+			this._gcId = null;
 			client.destroy();
 			client = this._client = null;
 			if (options.reconnect) {
-				this.connectCount++;
-				const reconnectFn = (() => {
-					if (!this.ready)
-						return;
-
-					this.connect(options, err => {
-						if (err) {
-							setTimeout(reconnectFn,10*this.connectCount*this.connectCount);
-						} else {
-							this.connectCount = 1;
-						}
-					});
-				})();
+				if (this._stopped)
+					return;
+				// a refused connection closes at once, without a delay the retries would spin
+				this._connectCount++;
+				const delay = Math.min(10 * this._connectCount * this._connectCount, MAX_RECONNECT_DELAY);
+				this._reconnectId = setTimeout(() => {
+					this._reconnectId = null;
+					this.connect(options);
+				}, delay);
 			} else {
 				this.ready = false;
 			}
@@ -303,8 +315,13 @@ class Hook extends EventEmitter {
 	}
 
 	stop(cb = () => {}) {
-        this.ready = false;
-        if (this._server) {
+		this.ready = false;
+		this._stopped = true;
+		if (this._reconnectId) {
+			clearTimeout(this._reconnectId);
+			this._reconnectId = null;
+		}
+		if (this._server) {
 			this._server.on('close', cb);
 			this._server.close();
 		} else if (this._client) {
@@ -317,7 +334,7 @@ class Hook extends EventEmitter {
 		} else {
 			cb();
 		}
-    }
+	}
 
 	emit(event, data, cb) {
 		// on client send event to master
@@ -401,6 +418,7 @@ class Hook extends EventEmitter {
 	}
 
 	_clientStart(client) {
+		this._connectCount = 0;
 		client.send({
 			message: TINY_MESSAGES.HELLO,
 			protoVersion: 3,
