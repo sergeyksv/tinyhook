@@ -1,7 +1,7 @@
 {
   "author": "Sergey Korotkov <sergeyksv@gmail.com>",
   "name": "tinyhook",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "repository": {
     "type": "git",
     "url": "git://github.com/sergeyksv/tinyhook.git"
@@ -29,15 +29,15 @@
     "node": ">= v10.x"
   },
   "dependencies": {
-    "eventemitter2": "^6.4.5",
-    "safe": "^0.4.7",
-    "minimist": "^1.2.6"
+    "eventemitter2": "^6.4.9",
+    "safe": "^0.4.8",
+    "minimist": "^1.2.8"
   },
   "scripts": {
     "test": "mocha --exit --allow-uncaught test/*.js"
   },
   "devDependencies": {
-    "eslint": "^8.11.0",
+    "eslint": "^8.57.1",
     "mocha": "^9.2.2"
   }
 }
